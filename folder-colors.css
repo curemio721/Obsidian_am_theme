@@ -1,0 +1,147 @@
+/* ==========================================================================
+   Typewriter 主题配套：侧边栏文件夹整块分组配色
+   - 适配浅色（复古纸感）与深色模式
+   - 以后新增文件夹，只需按下方格式复制一段修改 data-path 即可
+   ========================================================================== */
+
+/* ---------- 1. 配色变量定义（可按喜好微调） ---------- */
+.theme-light {
+  /* 备忘录：暖琥珀黄 */
+  --fc-memo-bg: rgba(242, 198, 92, 0.22);
+  --fc-memo-accent: #d49b27;
+
+  /* 笔记：鼠尾草绿 */
+  --fc-notes-bg: rgba(122, 168, 126, 0.20);
+  --fc-notes-accent: #5e8f63;
+
+  /* 归档：暖石灰 */
+  --fc-archive-bg: rgba(145, 136, 124, 0.16);
+  --fc-archive-accent: #8c8275;
+
+  /* 摄影：暖陶土橙 */
+  --fc-photo-bg: rgba(219, 134, 96, 0.20);
+  --fc-photo-accent: #c46b45;
+
+  /* ai科研：雾霾蓝 */
+  --fc-ai-bg: rgba(108, 152, 196, 0.20);
+  --fc-ai-accent: #5280ad;
+
+  /* Attachments：淡灰紫 */
+  --fc-attach-bg: rgba(154, 132, 184, 0.18);
+  --fc-attach-accent: #7f68a3;
+
+  /* Clippings：清雅青 */
+  --fc-clip-bg: rgba(98, 166, 162, 0.18);
+  --fc-clip-accent: #4d8f8b;
+}
+
+.theme-dark {
+  --fc-memo-bg: rgba(235, 185, 70, 0.14);
+  --fc-memo-accent: #e0b043;
+
+  --fc-notes-bg: rgba(110, 168, 118, 0.14);
+  --fc-notes-accent: #78b380;
+
+  --fc-archive-bg: rgba(160, 154, 145, 0.12);
+  --fc-archive-accent: #9e968b;
+
+  --fc-photo-bg: rgba(224, 130, 92, 0.14);
+  --fc-photo-accent: #d9825e;
+
+  --fc-ai-bg: rgba(102, 154, 212, 0.15);
+  --fc-ai-accent: #70a3d9;
+
+  --fc-attach-bg: rgba(158, 132, 196, 0.14);
+  --fc-attach-accent: #9d84c4;
+
+  --fc-clip-bg: rgba(94, 172, 166, 0.14);
+  --fc-clip-accent: #66b0aa;
+}
+
+/* ---------- 2. 整块分组卡片基础样式 ---------- */
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="备忘录"]),
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="笔记"]),
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="归档"]),
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="摄影"]),
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="ai科研"]),
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="Attachments"]),
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="Clippings"]) {
+  background-color: var(--folder-bg);
+  border-left: 3px solid var(--folder-accent);
+  border-radius: 6px;
+  margin: 5px 4px;
+  padding: 2px 2px 3px 0;
+  transition: background-color 0.15s ease;
+}
+
+/* 文件夹标题稍微加粗，让分组层级更清楚 */
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="备忘录"]) > .nav-folder-title,
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="笔记"]) > .nav-folder-title,
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="归档"]) > .nav-folder-title,
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="摄影"]) > .nav-folder-title,
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="ai科研"]) > .nav-folder-title,
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="Attachments"]) > .nav-folder-title,
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="Clippings"]) > .nav-folder-title {
+  font-weight: 600;
+}
+
+/* 展开后的子文件缩进变紧凑，且选中高亮严格留在彩色卡片内部 */
+.nav-files-container .nav-folder > .nav-folder-children {
+  margin-inline-start: 10px;
+  padding-inline-start: 6px;
+  border-left: 1px solid rgba(128, 128, 128, 0.18);
+}
+
+.nav-files-container .nav-folder > .nav-folder-children .nav-file-title,
+.nav-files-container .nav-folder > .nav-folder-children .nav-folder-title {
+  margin-inline-start: 0 !important;
+  padding-inline-start: 8px !important;
+  padding-inline-end: 6px !important;
+}
+
+/* 选中项和 Hover 态在彩色背景上依然清晰 */
+.theme-light .nav-files-container .nav-file-title.is-active {
+  background-color: rgba(0, 0, 0, 0.08);
+  border-radius: 4px;
+}
+
+.theme-dark .nav-files-container .nav-file-title.is-active {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+}
+
+/* ---------- 3. 各文件夹配色映射 ---------- */
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="备忘录"]) {
+  --folder-bg: var(--fc-memo-bg);
+  --folder-accent: var(--fc-memo-accent);
+}
+
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="笔记"]) {
+  --folder-bg: var(--fc-notes-bg);
+  --folder-accent: var(--fc-notes-accent);
+}
+
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="归档"]) {
+  --folder-bg: var(--fc-archive-bg);
+  --folder-accent: var(--fc-archive-accent);
+}
+
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="摄影"]) {
+  --folder-bg: var(--fc-photo-bg);
+  --folder-accent: var(--fc-photo-accent);
+}
+
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="ai科研"]) {
+  --folder-bg: var(--fc-ai-bg);
+  --folder-accent: var(--fc-ai-accent);
+}
+
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="Attachments"]) {
+  --folder-bg: var(--fc-attach-bg);
+  --folder-accent: var(--fc-attach-accent);
+}
+
+.nav-files-container .nav-folder:has(> .nav-folder-title[data-path="Clippings"]) {
+  --folder-bg: var(--fc-clip-bg);
+  --folder-accent: var(--fc-clip-accent);
+}

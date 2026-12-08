@@ -1,0 +1,48 @@
+body {
+    --table-text-size: var(--font-text-size);
+    --table-header-size: var(--font-text-size);
+    --table-header-border-width: var(--border-width, 1px);
+    --table-column-first-border-width: var(--border-width, 1px);
+    --table-column-last-border-width: var(--border-width, 1px);
+    --table-row-last-border-width: var(--border-width, 1px);
+    --table-edge-cell-padding-first: 10px;
+    --table-edge-cell-padding-last: 10px;
+    --table-cell-padding: 6px 10px;
+}
+
+/* 覆盖 Typewriter 等主题把表格强行撑满 100% 宽度的规则，避免未超宽时出现多余滚动条 */
+.markdown-source-view .cm-content .cm-table-widget {
+    overflow-x: auto;
+}
+
+.markdown-source-view .cm-content .cm-table-widget .table-wrapper {
+    width: fit-content !important;
+    max-width: none !important;
+    overflow: visible !important;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget table,
+.markdown-rendered table,
+.markdown-preview-view table {
+    border-collapse: collapse;
+    width: auto !important;
+    min-width: 0 !important;
+    font-size: var(--font-text-size);
+    font-family: var(--font-text);
+    white-space: nowrap;
+    table-layout: auto;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget th,
+.markdown-source-view.mod-cm6 .cm-table-widget td,
+.markdown-preview-view th,
+.markdown-preview-view td {
+    border: 1px solid var(--table-border-color, var(--background-modifier-border)) !important;
+    font-size: var(--font-text-size);
+    font-family: var(--font-text);
+}
+
+.markdown-preview-view td,
+.markdown-preview-view th {
+    white-space: nowrap !important;
+}
