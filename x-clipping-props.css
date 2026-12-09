@@ -1,0 +1,14 @@
+/* 针对 X 收藏笔记（cssclasses: x-clipping）：
+   顶部属性栏默认收起，鼠标悬停或点击聚焦时自动展开，不占阅读版面 */
+.x-clipping .metadata-container {
+  margin-bottom: 8px;
+}
+
+.x-clipping .metadata-container:not(:hover):not(:focus-within) .metadata-content {
+  display: none;
+}
+
+.x-clipping .metadata-container:not(:hover):not(:focus-within) .metadata-properties-heading {
+  opacity: 0.55;
+  margin-bottom: 0;
+}
