@@ -252,8 +252,12 @@ def write_tweet(tweet: dict, ai: dict) -> tuple[Path, list[str]]:
     main_imgs = download_all_images(tid, tweet.get("images") or [])
 
     body_parts = []
-    if tweet.get("text"):
-        body_parts.append(tweet["text"])
+    translation = (ai.get("translation") or "").strip()
+    orig_text = (tweet.get("text") or "").strip()
+    if translation:
+        body_parts.append(translation)
+    elif orig_text:
+        body_parts.append(orig_text)
     if main_imgs:
         body_parts.append(" ".join(f"![[{p}]]" for p in main_imgs))
     if tweet.get("videos"):
@@ -294,6 +298,13 @@ def write_tweet(tweet: dict, ai: dict) -> tuple[Path, list[str]]:
         if q.get("url"):
             qlines.append(f"> [查看引用原推]({q['url']})")
         body_parts.append("\n".join(qlines))
+
+    # 若有非中文译文，在末尾附加原生 <details> 折叠原文块（点击稳稳展开/收起，不跳源码态）
+    if translation and orig_text:
+        lang_code = tweet.get("lang") or "原文"
+        lang_names = {"en": "英文", "ja": "日语", "es": "西班牙语", "fr": "法语", "de": "德语", "pt": "葡萄牙语", "ko": "韩语"}
+        lang_label = lang_names.get(lang_code, lang_code)
+        body_parts.append(f"<details>\n<summary>查看原文（{lang_label}）</summary>\n\n{orig_text}\n\n</details>")
 
     frontmatter = "\n".join(
         [

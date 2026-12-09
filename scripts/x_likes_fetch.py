@@ -258,6 +258,7 @@ def parse_tweet_node(tweet: dict, include_quote: bool = True) -> dict:
         "url": page_url,
         "published": published,
         "saved": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "lang": legacy.get("lang", ""),
         "text": text,
         "images": images,
         "videos": videos,
@@ -400,14 +401,19 @@ def fetch_likes(max_items: int, full_scan: bool, stop_after_seen: int, stop_on_s
         art_preview = ""
         if t.get("article"):
             art_preview = f" [长文: {t['article']['title']} | {t['article']['preview'][:160]}]"
+        lang = t.get("lang", "")
+        # 除中文与无文字类型外（含英文、日语、欧语等），全部触发顺手翻译
+        needs_translation = bool(lang and lang not in ("zh", "und", "zxx", "qme", "qht"))
         ai_input.append(
             {
                 "id": t["tweet_id"],
                 "is_article": bool(t.get("article") and t["article"].get("full_text")),
                 "author": t["author"],
                 "published": t["published"],
+                "lang": lang,
+                "needs_translation": needs_translation,
                 "title": t["article"]["title"] if t.get("article") else "",
-                "text": (t["text"][:360] + q_preview + art_preview).strip(),
+                "text": (t["text"] if needs_translation else t["text"][:360]) + q_preview + art_preview,
                 "has_video": bool(t["videos"] or (t.get("quote") and t["quote"]["videos"])),
                 "img_count": len(t["images"]),
             }
