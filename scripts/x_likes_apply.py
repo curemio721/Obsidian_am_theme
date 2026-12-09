@@ -300,18 +300,17 @@ def write_tweet(tweet: dict, ai: dict) -> tuple[Path, list[str]]:
             qlines.append(f"> [查看引用原推]({q['url']})")
         body_parts.append("\n".join(qlines))
 
-    # 若有非中文译文，在末尾附加原生 <details> 折叠原文块（内部零空行 + HTML 转义，防止 CommonMark 提前截断或污染大纲）
+    # 若有非中文译文，在末尾附加 Obsidian 原生折叠 Callout（Live Preview & Reading View 均完美折叠，且转义标题避免污染大纲）
     if translation and orig_text:
         lang_code = tweet.get("lang") or "原文"
         lang_names = {"en": "英文", "ja": "日语", "es": "西班牙语", "fr": "法语", "de": "德语", "pt": "葡萄牙语", "ko": "韩语"}
         lang_label = lang_names.get(lang_code, lang_code)
-        orig_html = html_lib.escape(orig_text).replace("\r\n", "\n").replace("\n", "<br>")
-        body_parts.append(
-            f"<details>\n"
-            f"<summary>查看原文（{lang_label}）</summary>\n"
-            f'<div style="white-space: pre-wrap; margin-top: 8px; opacity: 0.85;">{orig_html}</div>\n'
-            f"</details>"
-        )
+        orig_lines = []
+        for ln in orig_text.splitlines():
+            s = re.sub(r"^>\s*\[![^\]]+\]-?\s*", "【引用】", ln.rstrip())
+            s = re.sub(r"^(#{1,6})\s+", r"\\\1 ", s)
+            orig_lines.append(f"> {s}" if s.strip() else ">")
+        body_parts.append(f"> [!note]- 查看原文（{lang_label}）\n" + "\n".join(orig_lines))
 
     frontmatter = "\n".join(
         [
