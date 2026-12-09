@@ -1,0 +1,26 @@
+/* 仅针对停靠在左右侧边栏里的 Bases 列表视图：缩小字号与行距，与原生文件树保持一致的紧凑质感 */
+.mod-left-split .bases-view[data-view-type="list"],
+.mod-right-split .bases-view[data-view-type="list"],
+.mod-sidedock .bases-list-entry,
+.mod-left-split .bases-list-entry,
+.mod-right-split .bases-list-entry {
+  font-size: var(--nav-item-size, 12.5px) !important;
+  line-height: 1.45 !important;
+}
+
+.mod-left-split .bases-list-entry,
+.mod-right-split .bases-list-entry {
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+
+.mod-left-split .bases-view ul,
+.mod-right-split .bases-view ul {
+  padding-inline-start: 16px !important;
+}
+
+.mod-left-split .bases-view a.internal-link,
+.mod-right-split .bases-view a.internal-link {
+  font-size: var(--nav-item-size, 12.5px) !important;
+  text-decoration: none;
+}

@@ -177,28 +177,26 @@ def write_article(tweet: dict, ai: dict) -> dict | None:
         if imgs:
             cover_rel = imgs[0]
 
-    frontmatter = "\n".join(
-        [
-            "---",
-            f"title: {yaml_quote(title)}",
-            "source: x-article",
-            f"author: {yaml_quote(author)}",
-            f"tweet_id: {yaml_quote(art_id)}",
-            f"url: {yaml_quote(page_url)}",
-            f"published: {published}",
-            f"saved: {saved}",
-            f"category: {yaml_quote(category)}",
-            f"summary: {yaml_quote(summary)}",
-            f"priority: {priority}",
-            "status: unread",
-            "has_video: false",
-            "cssclasses:",
-            "  - x-clipping",
-            "tags:",
-            "  - clippings/x-article",
-            "---",
-        ]
-    )
+    cover_line = f'cover: "[[{cover_rel}]]"' if cover_rel else ""
+    fm_lines = [
+        "---",
+        f"title: {yaml_quote(title)}",
+        "source: x-article",
+        f"author: {yaml_quote(author)}",
+        f"tweet_id: {yaml_quote(art_id)}",
+        f"url: {yaml_quote(page_url)}",
+        f"published: {published}",
+        f"saved: {saved}",
+        f"category: {yaml_quote(category)}",
+        f"summary: {yaml_quote(summary)}",
+        f"priority: {priority}",
+        "status: unread",
+        "has_video: false",
+    ]
+    if cover_line:
+        fm_lines.append(cover_line)
+    fm_lines.extend(["cssclasses:", "  - x-clipping", "tags:", "  - clippings/x-article", "---"])
+    frontmatter = "\n".join(fm_lines)
 
     if summary:
         header = (
@@ -312,28 +310,36 @@ def write_tweet(tweet: dict, ai: dict) -> tuple[Path, list[str]]:
             orig_lines.append(f"> {s}" if s.strip() else ">")
         body_parts.append(f"> [!note]- 查看原文（{lang_label}）\n" + "\n".join(orig_lines))
 
-    frontmatter = "\n".join(
-        [
-            "---",
-            f"title: {yaml_quote(title)}",
-            "source: x",
-            f"author: {yaml_quote(author)}",
-            f"tweet_id: {yaml_quote(tid)}",
-            f"url: {yaml_quote(page_url)}",
-            f"published: {published}",
-            f"saved: {saved}",
-            f"category: {yaml_quote(category)}",
-            f"summary: {yaml_quote(summary)}",
-            f"priority: {priority}",
-            "status: unread",
-            f"has_video: {'true' if has_video else 'false'}",
-            "cssclasses:",
-            "  - x-clipping",
-            "tags:",
-            "  - clippings/x",
-            "---",
-        ]
-    )
+    # 提取封面图用于 Bases Cards 视图（优先本地图片，其次长文封面，其次视频缩略图）
+    cover_val = ""
+    if main_imgs:
+        cover_val = f'"[[{main_imgs[0]}]]"'
+    elif linked_art and linked_art.get("cover"):
+        cover_val = f'"[[{linked_art["cover"]}]]"'
+    elif tweet.get("videos") and tweet["videos"][0].get("thumbnail_url"):
+        cover_val = f'"{tweet["videos"][0]["thumbnail_url"]}"'
+    elif q and q.get("videos") and q["videos"][0].get("thumbnail_url"):
+        cover_val = f'"{q["videos"][0]["thumbnail_url"]}"'
+
+    fm_lines = [
+        "---",
+        f"title: {yaml_quote(title)}",
+        "source: x",
+        f"author: {yaml_quote(author)}",
+        f"tweet_id: {yaml_quote(tid)}",
+        f"url: {yaml_quote(page_url)}",
+        f"published: {published}",
+        f"saved: {saved}",
+        f"category: {yaml_quote(category)}",
+        f"summary: {yaml_quote(summary)}",
+        f"priority: {priority}",
+        "status: unread",
+        f"has_video: {'true' if has_video else 'false'}",
+    ]
+    if cover_val:
+        fm_lines.append(f"cover: {cover_val}")
+    fm_lines.extend(["cssclasses:", "  - x-clipping", "tags:", "  - clippings/x", "---"])
+    frontmatter = "\n".join(fm_lines)
 
     if summary:
         header = (

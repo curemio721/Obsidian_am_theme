@@ -10,12 +10,14 @@ body {
     --table-cell-padding: 6px 10px;
 }
 
-/* 覆盖 Typewriter 等主题把表格强行撑满 100% 宽度的规则，避免未超宽时出现多余滚动条 */
-.markdown-source-view .cm-content .cm-table-widget {
-    overflow-x: auto;
+/* 桌面端：窄表按内容宽度紧凑显示（不顶格、无多余滚动条），宽表不被动换行且可横向滚动 */
+.markdown-source-view.mod-cm6 .cm-content .cm-table-widget {
+    display: block !important;
+    overflow-x: auto !important;
+    max-width: 100% !important;
 }
 
-.markdown-source-view .cm-content .cm-table-widget .table-wrapper {
+.markdown-source-view.mod-cm6 .cm-content .cm-table-widget .table-wrapper {
     width: fit-content !important;
     max-width: none !important;
     overflow: visible !important;
@@ -25,24 +27,28 @@ body {
 .markdown-rendered table,
 .markdown-preview-view table {
     border-collapse: collapse;
-    width: auto !important;
+    width: max-content !important;
     min-width: 0 !important;
+    max-width: none !important;
     font-size: var(--font-text-size);
     font-family: var(--font-text);
-    white-space: nowrap;
-    table-layout: auto;
+    table-layout: auto !important;
 }
 
 .markdown-source-view.mod-cm6 .cm-table-widget th,
 .markdown-source-view.mod-cm6 .cm-table-widget td,
+.markdown-source-view.mod-cm6 .cm-table-widget .table-cell-wrapper,
 .markdown-preview-view th,
 .markdown-preview-view td {
     border: 1px solid var(--table-border-color, var(--background-modifier-border)) !important;
     font-size: var(--font-text-size);
     font-family: var(--font-text);
+    white-space: pre !important;
+    word-wrap: normal !important;
+    overflow-wrap: normal !important;
+    word-break: normal !important;
 }
 
-.markdown-preview-view td,
-.markdown-preview-view th {
-    white-space: nowrap !important;
+.markdown-source-view.mod-cm6 .cm-table-widget .table-cell-wrapper {
+    border: none !important;
 }

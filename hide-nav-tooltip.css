@@ -1,0 +1,6 @@
+/* 隐藏左侧文件列表悬停时弹出的「最后修改于 / 创建于」黑色提示框
+ * 仅在鼠标悬停在文件/文件夹标题上时生效，不影响其他按钮的 tooltip */
+body:has(.nav-file-title:hover) > .tooltip,
+body:has(.nav-folder-title:hover) > .tooltip {
+  display: none !important;
+}

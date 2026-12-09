@@ -29,9 +29,9 @@ body.is-mobile .cm-table-widget::-webkit-scrollbar-thumb {
   border-radius: 2px;
 }
 
-/* 强制表格保留缩进和空白字符 */
-.cm-table-widget td,
-.cm-table-widget th {
-  white-space: pre-wrap !important;
+/* 强制表格保留缩进和空白字符，同时不被动折行 */
+body.is-mobile .cm-table-widget td,
+body.is-mobile .cm-table-widget th {
+  white-space: pre !important;
 }
 

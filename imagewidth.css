@@ -1,4 +1,6 @@
-.workspace-leaf-content .image-embed:not(:has(img[width])) {
+/* 非 Clippings 文件夹（普通笔记）：限制未手动指定宽度的图片高度 */
+.markdown-source-view:not(.x-clipping) .image-embed:not([width]),
+.markdown-preview-view:not(.x-clipping) .image-embed:not([width]) {
     display: inline-block;
     vertical-align: top;
     width: auto !important;
@@ -6,7 +8,10 @@
     margin: 4px 8px 4px 0;
 }
 
-.workspace-leaf-content .image-embed:not(:has(img[width])) img {
+.markdown-source-view:not(.x-clipping) .image-embed:not([width]) img,
+.markdown-preview-view:not(.x-clipping) .image-embed:not([width]) img,
+.markdown-source-view:not(.x-clipping) img:not([width]):not(.image-embed img),
+.markdown-preview-view:not(.x-clipping) img:not([width]):not(.image-embed img) {
     display: block;
     width: auto !important;
     height: auto !important;
@@ -15,10 +20,35 @@
     object-fit: contain;
 }
 
-.workspace-leaf-content img:not([width]):not(.image-embed img) {
+/* Clippings 文件夹（带 x-clipping 类）：保持原始尺寸比例不变，支持多图流式排版 */
+.x-clipping .image-embed {
+    display: inline-block;
+    vertical-align: top;
+    max-width: 100%;
+    margin: 4px 8px 4px 0;
+}
+
+.x-clipping .image-embed img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
+/* 小红书多图流式多行显示：限制单图高度，多张竖图并排自动换行 */
+.xhs-grid .image-embed {
+    display: inline-block !important;
+    vertical-align: top;
+    width: auto !important;
+    max-width: 100%;
+    margin: 4px 8px 4px 0 !important;
+}
+
+.xhs-grid .image-embed img {
+    display: block;
     width: auto !important;
     height: auto !important;
-    max-height: 240px !important;
+    max-height: 360px !important;
     max-width: 100% !important;
     object-fit: contain;
+    border-radius: 6px;
 }
