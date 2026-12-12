@@ -22,7 +22,7 @@ SYNCED_PATH = CFG_DIR / "synced_ids.json"
 
 VAULT_ROOT = Path("/Users/shen/Library/Mobile Documents/iCloud~md~obsidian/Documents/markdown")
 OUT_NOTES_DIR = VAULT_ROOT / "Clippings" / "X"
-OUT_ARTICLES_DIR = OUT_NOTES_DIR / "Articles"
+OUT_ARTICLES_DIR = OUT_NOTES_DIR
 OUT_ATTACH_DIR = VAULT_ROOT / "Attachments" / "x"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
 
@@ -221,7 +221,7 @@ def write_article(tweet: dict, ai: dict) -> dict | None:
     out_path.write_text(f"{frontmatter}\n\n{header}\n" + "\n\n".join(parts) + "\n", encoding="utf-8")
     return {
         "article_id": art_id,
-        "rel_path": f"Clippings/X/Articles/{out_path.stem}",
+        "rel_path": f"Clippings/X/{out_path.stem}",
         "cover": cover_rel,
         "title": title,
     }
