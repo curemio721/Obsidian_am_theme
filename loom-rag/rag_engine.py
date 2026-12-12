@@ -34,14 +34,23 @@ import numpy as np
 jieba.setLogLevel(logging.WARNING)
 
 DEFAULT_VAULT = Path("/Users/shen/Library/Mobile Documents/iCloud~md~obsidian/Documents/markdown")
-DEFAULT_SCOPE = Path(os.environ.get("OBSIDIAN_RAG_ROOT", str(DEFAULT_VAULT / "Clippings")))
-DEFAULT_RAW_ROOT = Path(os.environ.get("OBSIDIAN_RAG_RAW_ROOT", str(Path.home() / "Knowledge/raw")))
-DEFAULT_CONFIG_PATH = Path(os.environ.get("OBSIDIAN_RAG_CONFIG", str(Path.home() / ".config/obsidian-rag/config.json")))
-DEFAULT_DB = Path(os.environ.get("OBSIDIAN_RAG_DB", str(Path.home() / ".cache/obsidian-rag/index.db")))
-DEFAULT_MODEL_CACHE = Path(os.environ.get("OBSIDIAN_RAG_MODEL_CACHE", str(Path.home() / ".cache/obsidian-rag/models")))
-DEFAULT_MODEL = os.environ.get("OBSIDIAN_RAG_MODEL", "BAAI/bge-small-zh-v1.5")
-DEFAULT_GEMINI_MODEL = os.environ.get("OBSIDIAN_RAG_GEMINI_MODEL", "gemini-embedding-2-preview")
-DEFAULT_GEMINI_DIM = int(os.environ.get("OBSIDIAN_RAG_GEMINI_DIM", "1536"))
+DEFAULT_SCOPE = Path(os.environ.get("LOOM_SCOPE_ROOT", os.environ.get("OBSIDIAN_RAG_ROOT", str(DEFAULT_VAULT / "Clippings"))))
+DEFAULT_RAW_ROOT = Path(
+    os.environ.get(
+        "LOOM_RAW_ROOT",
+        os.environ.get(
+            "OBSIDIAN_RAG_RAW_ROOT",
+            str(Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Loom/raw"),
+        ),
+    )
+)
+DEFAULT_CONFIG_PATH = Path(os.environ.get("LOOM_CONFIG", str(Path.home() / ".config/loom/config.json")))
+LEGACY_CONFIG_PATH = Path.home() / ".config/obsidian-rag/config.json"
+DEFAULT_DB = Path(os.environ.get("LOOM_DB", os.environ.get("OBSIDIAN_RAG_DB", str(Path.home() / ".cache/loom/index.db"))))
+DEFAULT_MODEL_CACHE = Path(os.environ.get("LOOM_MODEL_CACHE", str(Path.home() / ".cache/loom/models")))
+DEFAULT_MODEL = os.environ.get("LOOM_LOCAL_MODEL", "BAAI/bge-small-zh-v1.5")
+DEFAULT_GEMINI_MODEL = os.environ.get("LOOM_GEMINI_MODEL", "gemini-embedding-2-preview")
+DEFAULT_GEMINI_DIM = int(os.environ.get("LOOM_GEMINI_DIM", "1536"))
 
 
 def load_rag_config() -> dict[str, Any]:
@@ -51,10 +60,12 @@ def load_rag_config() -> dict[str, Any]:
         "gemini_model": DEFAULT_GEMINI_MODEL,
         "gemini_dim": DEFAULT_GEMINI_DIM,
         "local_model": DEFAULT_MODEL,
+        "raw_root": str(DEFAULT_RAW_ROOT),
     }
-    if DEFAULT_CONFIG_PATH.exists():
+    cfg_file = DEFAULT_CONFIG_PATH if DEFAULT_CONFIG_PATH.exists() else LEGACY_CONFIG_PATH
+    if cfg_file.exists():
         try:
-            loaded = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+            loaded = json.loads(cfg_file.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 cfg.update({k: v for k, v in loaded.items() if v is not None})
         except Exception:
@@ -219,6 +230,7 @@ class ObsidianRAG:
     ):
         cfg = load_rag_config()
         self.scope_root = Path(scope_root)
+        self.raw_root = Path(str(cfg.get("raw_root") or DEFAULT_RAW_ROOT)).expanduser()
         self.db_path = Path(db_path)
         self.gemini_api_key = str(cfg.get("gemini_api_key") or "").strip()
         self.gemini_model = str(cfg.get("gemini_model") or DEFAULT_GEMINI_MODEL).strip()
@@ -432,17 +444,19 @@ class ObsidianRAG:
         if not self.scope_root.exists():
             return {"error": f"Scope root does not exist: {self.scope_root}"}
 
-        # 1. Scan current .md files across Clippings/ and optional ~/Knowledge/raw/
+        # 1. Scan current .md files across Clippings/ and Loom raw_root/
         current_files: dict[str, tuple[Path, Path, str, int, int]] = {}
         scan_roots: list[tuple[Path, str]] = [(self.scope_root, "")]
-        if DEFAULT_RAW_ROOT.exists():
-            scan_roots.append((DEFAULT_RAW_ROOT, "raw/"))
+        if self.raw_root.exists():
+            scan_roots.append((self.raw_root, "raw/"))
 
         for scan_root, prefix in scan_roots:
             for root, dirs, files in os.walk(scan_root):
                 dirs[:] = [d for d in dirs if not d.startswith(".") and d != "youtube_raw"]
                 for f in files:
                     if not f.endswith(".md"):
+                        continue
+                    if prefix == "raw/" and f == "CATALOG.md":
                         continue
                     fp = Path(root) / f
                     st = fp.stat()
@@ -755,7 +769,7 @@ class ObsidianRAG:
         # Accept relative path under Clippings/ or raw/, or absolute path inside allowed roots
         p = Path(rel_path)
         scope_resolved = self.scope_root.resolve()
-        raw_resolved = DEFAULT_RAW_ROOT.resolve() if DEFAULT_RAW_ROOT.exists() else None
+        raw_resolved = self.raw_root.resolve() if self.raw_root.exists() else None
 
         if p.is_absolute():
             target = p.resolve()
@@ -769,7 +783,7 @@ class ObsidianRAG:
             raw_resolved is not None and str(target).startswith(str(raw_resolved) + os.sep)
         )
         if not allowed:
-            return {"error": "Access denied: path must be inside Clippings/ or ~/Knowledge/raw/"}
+            return {"error": f"Access denied: path must be inside Clippings/ or {self.raw_root}"}
         if not target.exists() or not target.is_file():
             return {"error": f"Note not found: {rel_path}"}
 
@@ -801,6 +815,7 @@ class ObsidianRAG:
             db_mb = round(self.db_path.stat().st_size / (1024 * 1024), 2) if self.db_path.exists() else 0.0
             return {
                 "scope_root": str(self.scope_root),
+                "raw_root": str(self.raw_root),
                 "db_path": str(self.db_path),
                 "db_size_mb": db_mb,
                 "model": self.model_name,

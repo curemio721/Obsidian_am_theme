@@ -2155,7 +2155,7 @@ const INITIAL_ROADMAP = __ROADMAP_JSON__;
     stEl.className = `dlg-status ${eff}`;
 
     document.getElementById('dlgTopic').textContent = (eff === 'fog' && !scanFog)
-      ? 'Hidden Region in ~/Knowledge/raw/cs336-llm/'
+      ? 'Hidden Region in iCloud Drive/Loom/raw/cs336-llm/'
       : n.topic;
     document.getElementById('dlgSource').textContent = (eff === 'fog' && !scanFog)
       ? 'Unlock an adjacent Frontier Quest (or toggle SCAN FOG) to reveal exact chapters.'

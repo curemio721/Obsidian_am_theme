@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-MCP Server exposing Obsidian Clippings Hybrid RAG (Strictly Read-Only on Vault).
+Loom RAG MCP Server exposing Obsidian Clippings + iCloud Loom Raw Hybrid RAG (Strictly Read-Only on Vault).
 """
 import json
 from typing import Optional
 from mcp.server.mcpserver import MCPServer
 from rag_engine import DEFAULT_CONFIG_PATH, ObsidianRAG
 
-mcp = MCPServer("obsidian-rag")
+mcp = MCPServer("loom-rag")
 _rag: Optional[ObsidianRAG] = None
 _cfg_mtime_ns: int = -1
 

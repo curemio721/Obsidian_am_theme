@@ -1,4 +1,5 @@
 __pycache__/
 *.pyc
 .DS_Store
+loom-rag/.venv/
 obsidian-rag-mcp/.venv/

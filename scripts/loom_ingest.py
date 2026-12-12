@@ -1,0 +1,626 @@
+#!/usr/bin/env python3
+"""
+Loom Raw Material Ingestion Pipeline (`loom_ingest.py`).
+
+Pipeline order (zero wasted re-embedding):
+  1. Auto-detect iCloud `.icloud` placeholders and warn clearly.
+  2. Classify new PDFs dropped at `Loom/raw/` root (and video URLs without `--topic`)
+     into existing or new topic subfolders BEFORE writing parsed Markdown or indexing.
+  3. Convert PDFs -> page-anchored Markdown (`## Page N`) and fetch video subtitles
+     (YouTube, Bilibili, Vimeo, etc. via yt-dlp) -> 3-minute timestamped Markdown.
+  4. Run incremental Loom RAG indexing (`~/.cache/loom/index.db`).
+  5. Auto-refresh dual catalog:
+       - `iCloud Drive/Loom/raw/CATALOG.md`
+       - Obsidian `ai科研/Wiki/Loom-Raw-Catalog.md`
+
+Usage:
+  python3 loom_ingest.py [--topic <slug>] [--url <u1> <u2> ...] [--yt <u1> ...] [--force-pdf] [--no-index] [--catalog-only]
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+LOOM_REPO = Path(__file__).resolve().parent.parent
+RAG_DIR = LOOM_REPO / "loom-rag"
+CONFIG_PATH = Path.home() / ".config/loom/config.json"
+LEGACY_CONFIG_PATH = Path.home() / ".config/obsidian-rag/config.json"
+DEFAULT_RAW_ROOT = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Loom/raw"
+OBSIDIAN_CATALOG_PATH = Path(
+    "/Users/shen/Library/Mobile Documents/iCloud~md~obsidian/Documents/markdown/ai科研/Wiki/Loom-Raw-Catalog.md"
+)
+DEFAULT_CLASSIFIER_MODEL = "gemini-flash-lite-latest"
+
+
+def load_config() -> dict[str, Any]:
+    cfg_file = CONFIG_PATH if CONFIG_PATH.exists() else LEGACY_CONFIG_PATH
+    if cfg_file.exists():
+        try:
+            return json.loads(cfg_file.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def get_raw_root(cfg: dict[str, Any]) -> Path:
+    return Path(str(cfg.get("raw_root") or DEFAULT_RAW_ROOT)).expanduser()
+
+
+def load_manifest(raw_root: Path) -> dict[str, Any]:
+    mp = raw_root / ".ingest_manifest.json"
+    if mp.exists():
+        try:
+            data = json.loads(mp.read_text(encoding="utf-8"))
+            data.setdefault("pdfs", {})
+            data.setdefault("videos", data.pop("youtube", {}))
+            return data
+        except Exception:
+            pass
+    return {"pdfs": {}, "videos": {}}
+
+
+def save_manifest(raw_root: Path, m: dict[str, Any]) -> None:
+    raw_root.mkdir(parents=True, exist_ok=True)
+    (raw_root / ".ingest_manifest.json").write_text(
+        json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def slugify(name: str, max_len: int = 60) -> str:
+    s = re.sub(r"[^a-zA-Z0-9\u4e00-\u9fff]+", "-", name).strip("-").lower()
+    return s[:max_len] or "doc"
+
+
+def clean_topic_slug(name: str) -> str:
+    s = re.sub(r"[^a-z0-9-]+", "-", name.strip().lower()).strip("-")
+    s = re.sub(r"-{2,}", "-", s)
+    return s[:36] or "general"
+
+
+def list_existing_topics(raw_root: Path) -> list[str]:
+    if not raw_root.exists():
+        return []
+    topics = []
+    for p in sorted(raw_root.iterdir()):
+        if p.is_dir() and not p.name.startswith(".") and p.name not in ("youtube_raw", "video_raw", "parsed-pdfs"):
+            topics.append(p.name)
+    return topics
+
+
+def classify_topic(title: str, excerpt: str, existing_topics: list[str], cfg: dict[str, Any]) -> str:
+    """Use Gemini Flash Lite to pick an existing topic folder or create a clean lowercase slug."""
+    api_key = str(cfg.get("gemini_api_key") or "").strip()
+    model = str(cfg.get("classifier_model") or DEFAULT_CLASSIFIER_MODEL).strip()
+    if not api_key:
+        return existing_topics[0] if existing_topics else "general"
+
+    prompt = (
+        "You are organizing a personal technical study library (Loom) into concise English lowercase topic folders.\n"
+        f"Existing folders: {existing_topics if existing_topics else ['(none yet)']}\n\n"
+        f"New item title: {title}\n"
+        f"Excerpt:\n{excerpt[:1800]}\n\n"
+        "Rules:\n"
+        "1. Prefer reusing an existing folder if this item clearly belongs to that domain or course.\n"
+        "2. Otherwise invent a short, clean kebab-case English folder slug (2-3 words max, e.g., rl-alignment, gpu-systems, diffusion-models, math-foundations, agents-engineering, finance-quant).\n"
+        "3. Reply with ONLY the folder slug, nothing else."
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 24},
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        raw_slug = data["candidates"][0]["content"]["parts"][0]["text"].strip().splitlines()[0]
+        return clean_topic_slug(raw_slug)
+    except Exception as e:
+        print(f"  [WARN] Auto-classify fallback to 'inbox' ({e})")
+        return "inbox"
+
+
+def check_icloud_placeholders(raw_root: Path) -> list[str]:
+    evicted = []
+    for p in raw_root.rglob("*.icloud"):
+        evicted.append(p.relative_to(raw_root).as_posix())
+    if evicted:
+        print(f"  [WARN] Found {len(evicted)} iCloud cloud-only placeholder(s) not downloaded locally:")
+        for e in evicted[:8]:
+            print(f"         - {e}")
+        print("         Tip: Right-click `iCloud Drive/Loom/raw` in Finder -> 'Keep Downloaded' (始终保留下载).")
+    return evicted
+
+
+def convert_new_pdfs(
+    raw_root: Path,
+    manifest: dict[str, Any],
+    cfg: dict[str, Any],
+    explicit_topic: str | None = None,
+    force: bool = False,
+) -> list[dict[str, Any]]:
+    import pymupdf
+
+    converted = []
+    pdfs = sorted(raw_root.rglob("*.pdf"))
+    for pdf in pdfs:
+        if any(part.startswith(".") for part in pdf.parts):
+            continue
+
+        rel = pdf.relative_to(raw_root).as_posix()
+        st = pdf.stat()
+        prev = manifest["pdfs"].get(rel)
+        if not force and prev and prev.get("mtime_ns") == st.st_mtime_ns and prev.get("size") == st.st_size:
+            out_md = raw_root / prev["md_rel"]
+            if out_md.exists():
+                continue
+
+        # Read PDF pages once (also used for classification if dropped at root)
+        doc = pymupdf.open(pdf)
+        page_texts: list[tuple[int, str]] = []
+        sample_parts: list[str] = []
+        total_chars = 0
+        for i, page in enumerate(doc, 1):
+            txt = page.get_text("text").strip()
+            if txt:
+                total_chars += len(txt)
+                page_texts.append((i, txt))
+                if i <= 6 and sum(len(s) for s in sample_parts) < 2000:
+                    sample_parts.append(txt[:600])
+        num_pages = len(doc)
+        doc.close()
+
+        # If PDF was dropped directly at Loom/raw/ root -> classify & move into topic subfolder BEFORE indexing!
+        if pdf.parent == raw_root:
+            existing_topics = list_existing_topics(raw_root)
+            topic = (
+                clean_topic_slug(explicit_topic)
+                if explicit_topic
+                else classify_topic(pdf.stem, "\n".join(sample_parts), existing_topics, cfg)
+            )
+            target_dir = raw_root / topic
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target_pdf = target_dir / pdf.name
+            if target_pdf != pdf:
+                shutil.move(str(pdf), str(target_pdf))
+                print(f"  [CLASSIFY] {pdf.name} -> {topic}/")
+                # Remove old root key if existed
+                manifest["pdfs"].pop(rel, None)
+                pdf = target_pdf
+                rel = pdf.relative_to(raw_root).as_posix()
+                st = pdf.stat()
+        else:
+            topic = pdf.parent.name
+            target_dir = pdf.parent
+
+        out_md = target_dir / f"pdf-{slugify(pdf.stem)}.md"
+        today = datetime.date.today().isoformat()
+        lines = [
+            "---",
+            f'title: "{pdf.stem}"',
+            "source: pdf",
+            f"topic: {topic}",
+            f'original_pdf: "{pdf.name}"',
+            f"pages: {num_pages}",
+            f"ingested: {today}",
+            "---",
+            "",
+            f"# {pdf.stem}",
+            "",
+            f"> **Source PDF**: `{topic}/{pdf.name}` ({num_pages} pages)",
+            "",
+        ]
+        for i, txt in page_texts:
+            lines.append(f"## Page {i}")
+            lines.append("")
+            lines.append(txt)
+            lines.append("")
+
+        out_md.write_text("\n".join(lines), encoding="utf-8")
+        md_rel = out_md.relative_to(raw_root).as_posix()
+        manifest["pdfs"][rel] = {
+            "mtime_ns": st.st_mtime_ns,
+            "size": st.st_size,
+            "pages": num_pages,
+            "chars": total_chars,
+            "topic": topic,
+            "md_rel": md_rel,
+            "ingested": today,
+        }
+        converted.append({"pdf": rel, "topic": topic, "pages": num_pages, "chars": total_chars, "md": md_rel})
+        print(f"  [PDF] {rel} -> {md_rel} ({num_pages}p, {total_chars:,} chars)")
+    return converted
+
+
+def parse_vtt_or_srt_to_sections(sub_path: Path, interval_sec: int = 180) -> list[tuple[str, int, str]]:
+    text = sub_path.read_text(encoding="utf-8", errors="ignore")
+    blocks = re.split(r"\n\s*\n", text)
+    entries = []
+    for b in blocks:
+        lines = [l.strip() for l in b.splitlines() if l.strip()]
+        ts_idx = next((i for i, l in enumerate(lines) if "-->" in l), None)
+        if ts_idx is None:
+            continue
+        ts = lines[ts_idx].split("-->")[0].strip().replace(",", ".")
+        m = re.match(r"(?:(\d+):)?(\d+):(\d+)", ts)
+        if not m:
+            continue
+        sec = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+        body = re.sub(r"<[^>]+>", "", " ".join(lines[ts_idx + 1 :]))
+        body = re.sub(r"\s+", " ", body).strip()
+        if body:
+            entries.append((sec, body))
+
+    dedup = []
+    for sec, txt in entries:
+        if dedup and dedup[-1][1] == txt:
+            continue
+        dedup.append((sec, txt))
+
+    paras = []
+    cur_start = None
+    cur_words: list[str] = []
+    for sec, txt in dedup:
+        if cur_start is None:
+            cur_start = sec
+        if sec - cur_start >= interval_sec and cur_words:
+            h, r = divmod(cur_start, 3600)
+            mn, s = divmod(r, 60)
+            stamp = f"{h}:{mn:02d}:{s:02d}" if h else f"{mn:02d}:{s:02d}"
+            paras.append((stamp, cur_start, " ".join(cur_words)))
+            cur_start = sec
+            cur_words = []
+        cur_words.append(txt)
+    if cur_words and cur_start is not None:
+        h, r = divmod(cur_start, 3600)
+        mn, s = divmod(r, 60)
+        stamp = f"{h}:{mn:02d}:{s:02d}" if h else f"{mn:02d}:{s:02d}"
+        paras.append((stamp, cur_start, " ".join(cur_words)))
+    return paras
+
+
+def detect_video_source(url: str, extractor: str = "") -> str:
+    low = (url + " " + extractor).lower()
+    if "bilibili" in low or "b23.tv" in low:
+        return "bilibili"
+    if "youtube" in low or "youtu.be" in low:
+        return "youtube"
+    return clean_topic_slug(extractor or "video")
+
+
+def ingest_videos(
+    urls: list[str],
+    raw_root: Path,
+    manifest: dict[str, Any],
+    cfg: dict[str, Any],
+    explicit_topic: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if not urls:
+        return [], []
+
+    tmp_root = raw_root / ".video_tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    cookies_file = Path.home() / ".config/loom/cookies.txt"
+
+    added = []
+    no_subs = []
+    today = datetime.date.today().isoformat()
+
+    for url in urls:
+        print(f"  [VIDEO] Fetching subtitles & metadata: {url}")
+        cmd = [
+            "yt-dlp",
+            "--skip-download",
+            "--write-sub",
+            "--write-auto-sub",
+            "--sub-lang",
+            "en,en-US,en-orig,zh-Hans,zh-CN,zh-Hant,zh,ai-zh,ja",
+            "--sub-format",
+            "vtt/srt/best",
+            "--write-info-json",
+            "-o",
+            str(tmp_root / "%(id)s.%(ext)s"),
+        ]
+        if cookies_file.exists():
+            cmd.extend(["--cookies", str(cookies_file)])
+        cmd.append(url)
+        subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    for info_fp in sorted(tmp_root.glob("*.info.json")):
+        info = json.loads(info_fp.read_text(encoding="utf-8", errors="ignore"))
+        vid = str(info.get("id") or info_fp.name.replace(".info.json", ""))
+        if vid in manifest["videos"]:
+            continue
+
+        title = str(info.get("title") or vid)
+        desc = str(info.get("description") or "")
+        webpage = str(info.get("webpage_url") or "")
+        extractor = str(info.get("extractor_key") or info.get("extractor") or "")
+        source_tag = detect_video_source(webpage, extractor)
+        uploader = str(info.get("uploader") or info.get("channel") or "")
+        dur = int(info.get("duration") or 0)
+        upload_date = str(info.get("upload_date") or "")
+        if len(upload_date) == 8:
+            upload_date = f"{upload_date[:4]}-{upload_date[4:6]}-{upload_date[6:]}"
+
+        # Pick best subtitle file
+        sub_files = list(tmp_root.glob(f"{vid}.*.vtt")) + list(tmp_root.glob(f"{vid}.*.srt"))
+        if not sub_files:
+            print(f"  [NO-SUB] {title} ({source_tag}, {dur // 60}m) — 无可用字幕（B站等无CC视频后续可走 Gemini Transcribe 1 转写）")
+            no_subs.append({"id": vid, "title": title, "source": source_tag, "url": webpage, "duration_min": dur // 60})
+            continue
+
+        sub_files.sort(key=lambda p: (0 if ".en." in p.name or ".zh" in p.name else 1, p.name))
+        sections = parse_vtt_or_srt_to_sections(sub_files[0])
+        if not sections:
+            no_subs.append({"id": vid, "title": title, "source": source_tag, "url": webpage, "duration_min": dur // 60})
+            continue
+
+        # Classify BEFORE writing into final topic subfolder
+        sample = (desc[:800] + "\n" + " ".join(t for _, _, t in sections[:2]))[:1800]
+        existing_topics = list_existing_topics(raw_root)
+        topic = (
+            clean_topic_slug(explicit_topic)
+            if explicit_topic
+            else classify_topic(title, sample, existing_topics, cfg)
+        )
+        out_dir = raw_root / topic
+        out_dir.mkdir(parents=True, exist_ok=True)
+        print(f"  [CLASSIFY] {title[:60]} -> {topic}/")
+
+        out_md = out_dir / f"{source_tag}-{slugify(title)}.md"
+        lines = [
+            "---",
+            f'title: "{title.replace(chr(34), chr(39))}"',
+            f"source: {source_tag}",
+            f"topic: {topic}",
+            f'url: "{webpage}"',
+            f'published: "{upload_date}"',
+            f'author: "{uploader}"',
+            f"duration_min: {dur // 60}",
+            f"ingested: {today}",
+            "---",
+            "",
+            f"# {title}",
+            "",
+            f"> **Channel**: {uploader} | **Duration**: {dur // 60} min | **URL**: {webpage}",
+            "",
+        ]
+        total_chars = 0
+        for stamp, sec, body in sections:
+            total_chars += len(body)
+            ts_link = f"[{stamp}]({webpage}&t={sec}s)" if "youtube.com/watch" in webpage else f"[{stamp}]({webpage})"
+            lines.append(f"## {ts_link}")
+            lines.append("")
+            lines.append(body)
+            lines.append("")
+
+        out_md.write_text("\n".join(lines), encoding="utf-8")
+        md_rel = out_md.relative_to(raw_root).as_posix()
+        manifest["videos"][vid] = {
+            "title": title,
+            "source": source_tag,
+            "topic": topic,
+            "url": webpage,
+            "duration_min": dur // 60,
+            "chars": total_chars,
+            "md_rel": md_rel,
+            "ingested": today,
+        }
+        added.append({"id": vid, "title": title, "topic": topic, "source": source_tag, "duration_min": dur // 60, "chars": total_chars, "md": md_rel})
+        print(f"  [VIDEO] {title[:60]} -> {md_rel} ({dur // 60}m, {total_chars:,} chars)")
+
+    shutil.rmtree(tmp_root, ignore_errors=True)
+    return added, no_subs
+
+
+def parse_frontmatter(fp: Path) -> dict[str, Any]:
+    import yaml
+
+    raw = fp.read_text(encoding="utf-8", errors="ignore")
+    if raw.startswith("---\n"):
+        end_idx = raw.find("\n---", 4)
+        if end_idx != -1:
+            try:
+                loaded = yaml.safe_load(raw[4:end_idx])
+                if isinstance(loaded, dict):
+                    return loaded
+            except Exception:
+                pass
+    return {}
+
+
+def build_catalog(raw_root: Path, db_path: Path) -> dict[str, Any]:
+    """Generate clean grouped Markdown catalog in both Loom/raw/CATALOG.md and Obsidian Wiki."""
+    chunk_counts: dict[str, int] = {}
+    if db_path.exists():
+        try:
+            conn = sqlite3.connect(str(db_path))
+            for rel_path, cnt in conn.execute(
+                "SELECT d.rel_path, COUNT(c.id) FROM docs d LEFT JOIN chunks c ON c.doc_id = d.id "
+                "WHERE d.rel_path LIKE 'raw/%' GROUP BY d.id"
+            ):
+                chunk_counts[rel_path] = cnt
+            conn.close()
+        except Exception:
+            pass
+
+    groups: dict[str, list[dict[str, Any]]] = {}
+    total_items = 0
+    total_pdfs = 0
+    total_videos = 0
+
+    for fp in sorted(raw_root.rglob("*.md")):
+        if any(part.startswith(".") or part == "youtube_raw" for part in fp.parts):
+            continue
+        if fp.name == "CATALOG.md":
+            continue
+        rel = fp.relative_to(raw_root).as_posix()
+        topic = fp.parent.name if fp.parent != raw_root else "root"
+        meta = parse_frontmatter(fp)
+        source = str(meta.get("source") or ("pdf" if fp.name.startswith("pdf-") else "video")).lower()
+        title = str(meta.get("title") or fp.stem).strip()
+        chars = fp.stat().st_size
+        chunks = chunk_counts.get(f"raw/{rel}", 0)
+
+        if source == "pdf":
+            total_pdfs += 1
+            pages = meta.get("pages")
+            scale = f"{pages} 页" if pages else f"{chars // 1024} KB"
+            type_label = "PDF"
+            ref = str(meta.get("original_pdf") or "")
+            if "/" in ref:
+                ref = Path(ref).name
+        else:
+            total_videos += 1
+            dur = meta.get("duration_min")
+            scale = f"{dur} 分钟" if dur else f"{chars // 1024} KB"
+            type_label = source.upper()
+            ref = str(meta.get("url") or "")
+
+        groups.setdefault(topic, []).append(
+            {
+                "title": title,
+                "type": type_label,
+                "scale": scale,
+                "chunks": chunks,
+                "md_rel": rel,
+                "ref": ref,
+            }
+        )
+        total_items += 1
+
+    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    md_lines = [
+        "---",
+        'title: "Loom Raw 资料库总目录"',
+        "module: loom-catalog",
+        f"updated: {datetime.date.today().isoformat()}",
+        "cssclasses:",
+        "  - x-clipping",
+        "tags:",
+        "  - loom/catalog",
+        "---",
+        "",
+        "# Loom Raw 资料库总目录",
+        "",
+        f"> **自动维护目录**（最后刷新：`{now_str}`） · 物理位置：`iCloud Drive/Loom/raw/`（Mac / iPad / GoodReader / PDF Expert 同步）",
+        f"> **当前总计**：**{total_items}** 份已入库资料（PDF **{total_pdfs}** 份 · 视频课程 **{total_videos}** 节 · 覆盖 **{len(groups)}** 个主题目录）",
+        "",
+    ]
+
+    for topic, items in sorted(groups.items()):
+        md_lines.append(f"## 📁 `{topic}/` ({len(items)} 份)")
+        md_lines.append("")
+        md_lines.append("| 类型 | 资料名称 | 体量 | RAG 块数 | 源文件 / 链接 |")
+        md_lines.append("| :--- | :--- | :--- | :---: | :--- |")
+        for it in items:
+            safe_title = it["title"].replace("|", "\\|")
+            ref = it["ref"]
+            if ref.startswith("http"):
+                ref_cell = f"[原视频]({ref})"
+            elif ref:
+                ref_cell = f"`{ref}`"
+            else:
+                ref_cell = f"`{Path(it['md_rel']).name}`"
+            rag_cell = f"✅ {it['chunks']}" if it["chunks"] > 0 else "⏳ 待索引"
+            md_lines.append(f"| `{it['type']}` | {safe_title} | {it['scale']} | {rag_cell} | {ref_cell} |")
+        md_lines.append("")
+
+    content = "\n".join(md_lines)
+    (raw_root / "CATALOG.md").write_text(content, encoding="utf-8")
+    if OBSIDIAN_CATALOG_PATH.parent.exists():
+        OBSIDIAN_CATALOG_PATH.write_text(content, encoding="utf-8")
+
+    return {
+        "total_items": total_items,
+        "pdfs": total_pdfs,
+        "videos": total_videos,
+        "topics": sorted(groups.keys()),
+        "raw_catalog": str(raw_root / "CATALOG.md"),
+        "obsidian_catalog": str(OBSIDIAN_CATALOG_PATH),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Loom raw material ingestion & catalog pipeline")
+    parser.add_argument("--topic", type=str, default=None, help="Optional explicit topic subfolder (default: AI auto-classify)")
+    parser.add_argument("--url", "--yt", dest="urls", nargs="*", default=[], help="Video or playlist URLs (YouTube, Bilibili, etc.)")
+    parser.add_argument("--force-pdf", action="store_true", help="Re-convert all PDFs even if unchanged")
+    parser.add_argument("--no-index", action="store_true", help="Skip Loom RAG indexing step")
+    parser.add_argument("--catalog-only", action="store_true", help="Only refresh CATALOG.md & Obsidian catalog")
+    args = parser.parse_args()
+
+    cfg = load_config()
+    raw_root = get_raw_root(cfg)
+    raw_root.mkdir(parents=True, exist_ok=True)
+    db_path = Path.home() / ".cache/loom/index.db"
+
+    if args.catalog_only:
+        cat = build_catalog(raw_root, db_path)
+        print("Catalog refreshed:", json.dumps(cat, ensure_ascii=False))
+        return
+
+    print(f"=== Loom Raw Root: {raw_root} ===")
+    check_icloud_placeholders(raw_root)
+    manifest = load_manifest(raw_root)
+
+    print("=== Step 1: Classify & Convert New PDFs ===")
+    pdfs = convert_new_pdfs(raw_root, manifest, cfg, explicit_topic=args.topic, force=args.force_pdf)
+    if not pdfs:
+        print("  (no new or modified PDFs)")
+
+    print("=== Step 2: Classify & Fetch Video Transcripts ===")
+    videos, no_subs = ingest_videos(args.urls, raw_root, manifest, cfg, explicit_topic=args.topic)
+    if not videos and not no_subs:
+        print("  (no new video transcripts)")
+
+    save_manifest(raw_root, manifest)
+
+    sync_res = None
+    if not args.no_index:
+        print("=== Step 3: Incremental Indexing into Loom RAG ===")
+        sys.path.insert(0, str(RAG_DIR))
+        from rag_engine import ObsidianRAG
+
+        rag = ObsidianRAG()
+        db_path = rag.db_path
+        sync_res = rag.sync(force=False)
+        print(
+            f"  [RAG] backend={sync_res['backend']} | docs={sync_res['total_docs']} | "
+            f"chunks={sync_res['total_chunks']} | added={sync_res['added']} | "
+            f"updated={sync_res['updated']} | deleted={sync_res['deleted']} | "
+            f"new_chunks={sync_res['new_chunks_embedded']} ({sync_res['elapsed_sec']}s)"
+        )
+
+    print("=== Step 4: Refresh Loom Raw Catalog ===")
+    cat = build_catalog(raw_root, db_path)
+    print(f"  [CATALOG] {cat['total_items']} items across {cat['topics']}")
+    print(f"            -> {cat['obsidian_catalog']}")
+
+    print(
+        "\nSUMMARY_JSON:"
+        + json.dumps(
+            {"pdfs": pdfs, "videos": videos, "no_subs": no_subs, "rag": sync_res, "catalog": cat},
+            ensure_ascii=False,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()
